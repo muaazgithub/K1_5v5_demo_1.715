@@ -102,6 +102,13 @@ int RobotClient::kickBall(double kick_speed, double kick_dir, bool cancel)
     return call(msg);
 }
 
+// S10: public "powerful kick" RPC (kShoot = 2024), used as the direct
+// fallback kick when strategy.kick_fallback_api == "shoot".
+int RobotClient::shootKick()
+{
+    return call(booster_interface::ConstructMsg(booster::robot::b1::LocoApiId::kShoot, ""));
+}
+
 int RobotClient::walkMode()
 {
     booster_interface::msg::BoosterApiReqMsg msg;

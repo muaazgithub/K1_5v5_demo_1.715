@@ -142,6 +142,12 @@ Brain::Brain() : rclcpp::Node("brain_node")
     declare_parameter<double>("strategy.goalie_simple_vx_max", 1.2);
     declare_parameter<double>("strategy.goalie_simple_vtheta_kp", 1.4);
     declare_parameter<double>("strategy.goalie_simple_vtheta_limit", 1.5);
+    declare_parameter<bool>("strategy.kick_fallback_enable", false);
+    declare_parameter<int>("strategy.kick_fallback_threshold", 2);
+    declare_parameter<double>("strategy.kick_fallback_cooldown_ms", 10000.0);
+    declare_parameter<bool>("strategy.kick_fallback_send_rl_api", false);
+    declare_parameter<string>("strategy.kick_fallback_api", "rl_kick");
+    declare_parameter<double>("strategy.kick_fallback_kick_speed", 4.0);
     declare_parameter<bool>("strategy.solo_striker", false);
     declare_parameter<bool>("strategy.keeper_aim_enable", true);
     declare_parameter<double>("strategy.keeper_aim_margin", 0.35);

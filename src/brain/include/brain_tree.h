@@ -357,6 +357,10 @@ public:
 
     static bool isMinIntervalSatisfied(double minIntervalMsec);
 
+    static int getConsecutiveFailedKicks() { return _consecutiveFailedKicks; }
+    // S10: true while the push-kick fallback window is active.
+    static bool kickFallbackActive(Brain *brain);
+
 private:
     Brain *brain;
     rclcpp::Time _startTime;
@@ -382,7 +386,17 @@ private:
     double _progressKickDir = 0.0;
     string _pendingExitReason;
 
+    // S10 fallback-kicker state: per-session kick detection + failure count.
+    bool _kickObserved = false;
+    Point _sessionStartBallField{0.0, 0.0, 0.0};
+    double _sessionStartKickDir = 0.0;
+    static int _consecutiveFailedKicks;
+    static rclcpp::Time _fallbackStartTime;
+
     static rclcpp::Time _lastExitTime;
+
+    void noteSessionResult(const string &reason, bool goalieKick);
+    void _sendFallbackKickApi();
 
     void recordExitTime();
     void startDecelerate(double durationMs = 500.0);

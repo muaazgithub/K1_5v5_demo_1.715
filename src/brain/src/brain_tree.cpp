@@ -1549,6 +1549,12 @@ NodeStatus StrikerDecide::tick() {
     brain->get_parameter("strategy.auto_visual_kick_attack_zone", autoVisualKickAttackZone);
     double interceptTriggerDist = 0.8;
     brain->get_parameter("strategy.intercept_trigger_dist", interceptTriggerDist);
+    const bool kickFallbackActive = RLVisionKick::kickFallbackActive(brain);
+    const bool visualKickAllowed = enableAutoVisualKick && !kickFallbackActive;
+    if (kickFallbackActive) {
+        log(format("kick fallback active: %d failed sessions -> push-kick path",
+                   RLVisionKick::getConsecutiveFailedKicks()));
+    }
 
     const double bypassThreshold = 0.5;
     double chaseRangeThreshold;
@@ -1700,7 +1706,7 @@ NodeStatus StrikerDecide::tick() {
     string newDecision;
     auto color = 0xFFFFFFFF; // for log
     const bool nearBallVisualKick =
-        enableAutoVisualKick &&
+        visualKickAllowed &&
         !brain->tree->getEntry<bool>("ball_out") &&
         visualKickDirectionReady &&
         visualKickNearRealBall(brain);
@@ -1730,7 +1736,7 @@ NodeStatus StrikerDecide::tick() {
             kickoffRank, ballInOpponentHalf ? "opponent" : "own"));
     }
     else if (
-        enableAutoVisualKick &&
+        visualKickAllowed &&
         brain->data->tmImLead &&
         brain->data->tmMyCostRank == 0 &&
         !brain->tree->getEntry<bool>("ball_out") &&
@@ -2225,6 +2231,76 @@ void Kick::onHalted()
 
 
 rclcpp::Time RLVisionKick::_lastExitTime = rclcpp::Time(0, 0, RCL_ROS_TIME);
+int RLVisionKick::_consecutiveFailedKicks = 0;
+rclcpp::Time RLVisionKick::_fallbackStartTime = rclcpp::Time(0, 0, RCL_ROS_TIME);
+
+// S10: true while the fallback window is active — StrikerDecide then skips
+// the visual-kick branches and the chain falls through to the Kick node
+// (push-kick), so a dead onboard skill can never stall the attack.
+bool RLVisionKick::kickFallbackActive(Brain *brain)
+{
+    bool enable = false;
+    brain->get_parameter("strategy.kick_fallback_enable", enable);
+    if (!enable || _consecutiveFailedKicks <= 0) return false;
+    int threshold = 2;
+    brain->get_parameter("strategy.kick_fallback_threshold", threshold);
+    if (_consecutiveFailedKicks < threshold) return false;
+    if (_fallbackStartTime.nanoseconds() == 0) return false;
+    double cooldownMs = 10000.0;
+    brain->get_parameter("strategy.kick_fallback_cooldown_ms", cooldownMs);
+    return brain->msecsSince(_fallbackStartTime) < cooldownMs;
+}
+
+// S10: classify a finished session. Ball moved forward from the session
+// baseline -> the skill kicked (reset). Dead-skill exit signatures with no
+// ball movement -> count a failure; at the threshold, open the fallback
+// window and optionally fire one direct kick RPC.
+void RLVisionKick::noteSessionResult(const string &reason, bool goalieKick)
+{
+    if (goalieKick) return;
+    if (_kickObserved) {
+        if (_consecutiveFailedKicks > 0)
+            std::cout << "[RLVisionKick] kick observed, fallback counter reset" << std::endl;
+        _consecutiveFailedKicks = 0;
+        return;
+    }
+    const bool deadSkillSignature =
+        reason == "no progress" ||
+        reason == "session timeout" ||
+        reason == "maximum kick duration reached";
+    if (!deadSkillSignature) return;
+
+    ++_consecutiveFailedKicks;
+    int threshold = 2;
+    brain->get_parameter("strategy.kick_fallback_threshold", threshold);
+    bool enable = false;
+    brain->get_parameter("strategy.kick_fallback_enable", enable);
+    if (_consecutiveFailedKicks >= threshold && enable) {
+        _fallbackStartTime = brain->get_clock()->now();
+        std::cout << "[RLVisionKick] " << _consecutiveFailedKicks
+                  << " consecutive failed kick sessions -> push-kick fallback active"
+                  << std::endl;
+        bool sendApi = false;
+        brain->get_parameter("strategy.kick_fallback_send_rl_api", sendApi);
+        if (sendApi) _sendFallbackKickApi();
+    }
+}
+
+// S10 optional direct kick at fallback activation (robot already stopped at
+// the ball). "rl_kick" = api 100011 (internal), "shoot" = api 2024 (public).
+void RLVisionKick::_sendFallbackKickApi()
+{
+    std::string api = "rl_kick";
+    brain->get_parameter("strategy.kick_fallback_api", api);
+    double kickSpeed = 4.0;
+    brain->get_parameter("strategy.kick_fallback_kick_speed", kickSpeed);
+    const double kickDir = kick_geometry::normalizeAngle(
+        brain->data->kickDir - brain->data->robotPoseToField.theta);
+    if (api == "shoot") brain->client->shootKick();
+    else brain->client->kickBall(kickSpeed, kickDir, false);
+    std::cout << "[RLVisionKick] fallback kick api sent: " << api
+              << " speed=" << kickSpeed << " dir=" << kickDir << std::endl;
+}
 
 NodeStatus RLVisionKick::onStart()
 {
@@ -2254,6 +2330,11 @@ NodeStatus RLVisionKick::onStart()
         _progressBallField = brain->data->ball.posToField;
         _progressKickDir = brain->data->kickDir;
     }
+    _kickObserved = false;
+    _sessionStartBallField = _progressBaselineValid
+        ? brain->data->ball.posToField
+        : Point{0.0, 0.0, 0.0};
+    _sessionStartKickDir = brain->data->kickDir;
 
     if (!visualKickBallUsable(brain, goalieKick)) {
         brain->data->tmImInVisualKick = false;
@@ -2276,6 +2357,7 @@ NodeStatus RLVisionKick::onStart()
 
 NodeStatus RLVisionKick::onRunning()
 {
+    static constexpr double kKickSuccessForwardMove = 0.25; // S10: ball moved this far along kick dir = kick happened
     auto logExit = [=](const string &msg) {
         brain->log->setTimeNow();
         brain->log->log("debug/RLVisionKick", rerun::TextLog(msg));
@@ -2293,6 +2375,7 @@ NodeStatus RLVisionKick::onRunning()
     auto beginExit = [&](const string &reason) -> NodeStatus {
         if (!_pendingRobocupWalk) {
             _pendingExitReason = reason;
+            noteSessionResult(reason, goalieKick);
             logExit("exit visual kick: " + reason);
             recordExitTime();
             startDecelerate(visualKickDecelerateMs(brain, false));
@@ -2415,6 +2498,10 @@ NodeStatus RLVisionKick::onRunning()
         const double forwardMove =
             (ballField.x - _progressBallField.x) * std::cos(_progressKickDir) +
             (ballField.y - _progressBallField.y) * std::sin(_progressKickDir);
+        const double sessionForwardMove =
+            (ballField.x - _sessionStartBallField.x) * std::cos(_sessionStartKickDir) +
+            (ballField.y - _sessionStartBallField.y) * std::sin(_sessionStartKickDir);
+        if (sessionForwardMove >= kKickSuccessForwardMove) _kickObserved = true;
         if (_progressBallRange - ballRange >= progressRangeDelta ||
             forwardMove >= progressBallForwardDelta) {
             _progressBallRange = ballRange;

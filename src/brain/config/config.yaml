@@ -83,6 +83,13 @@ brain_node:
       auto_visual_kick_attack_zone: 4.5   # attack-zone gate becomes field-relative (m from goal line)
       intercept_trigger_dist: 0.8         # S9: rival within this of the ball triggers intercept
       intercept_ball_dist: 0.30           # S9: intercept spot distance from the ball (m)
+      # --- S10 fallback kicker (dead visual-kick skill -> push-kick) ---
+      kick_fallback_enable: true          # enable the failed-session fallback
+      kick_fallback_threshold: 2          # consecutive failed sessions before fallback
+      kick_fallback_cooldown_ms: 10000.0  # push-kick window before retrying visual kick
+      kick_fallback_send_rl_api: false    # ALSO send one direct kick RPC at activation (test on robot day first)
+      kick_fallback_api: "rl_kick"        # "rl_kick" = api 100011 | "shoot" = api 2024 (public)
+      kick_fallback_kick_speed: 4.0       # ball speed for the direct fallback kick (m/s)
 
       auto_visual_kick_enable_dist_min: 0.05 # 避免将本体的部分识别为球
       auto_visual_kick_enable_dist_max: 5.0

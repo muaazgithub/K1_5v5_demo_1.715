@@ -59,6 +59,10 @@ Tips:
   for quick iterations.
 - `--seed N` reproduces a run exactly (noise/dropout use the seeded RNG).
 - `--no-first-kickoff` makes the opponent kick off first (tests the S3 steal).
+- `--no-visual-kick-skill` makes the sim ignore VisualKick RPCs — emulates the
+  real robot's dead-kick-skill failure (P0-1) and exercises the brain's S10
+  push-kick fallback (watch for `[RLVisionKick] ... push-kick fallback active`
+  on the brain console).
 
 ## Run — physics-only mode (no brain needed)
 

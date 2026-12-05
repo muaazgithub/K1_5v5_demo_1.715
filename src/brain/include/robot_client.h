@@ -112,6 +112,7 @@ public:
      * @brief 踢球
      */
     int kickBall(double kick_speed = 1.0, double kick_dir = 0.0, bool cancel = false);
+    int shootKick();
 
     /**
      * @brief 恢复行走模式

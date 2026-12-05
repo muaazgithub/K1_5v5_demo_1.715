@@ -315,7 +315,10 @@ class K1SimNode:
         elif api_id == API_GET_MODE:
             self._respond_mode(msg.uuid)
         elif api_id == API_VISUAL_KICK:
-            self.visual_kick_active = bool(body.get("start", False))
+            if self.args.no_visual_kick_skill:
+                self.visual_kick_active = False   # emulate the real robot's dead skill (P0-1)
+            else:
+                self.visual_kick_active = bool(body.get("start", False))
             if not self.visual_kick_active:
                 self.kick_pending_params = None
         elif api_id in (API_RL_KICK, API_RL_FANCY_KICK):
@@ -851,6 +854,9 @@ def parse_args():
     p.add_argument("--odom-yaw-drift-deg-per-min", type=float, default=0.0)
     p.add_argument("--no-brain", action="store_true",
                    help="our robot is scripted too (physics/GC test mode)")
+    p.add_argument("--no-visual-kick-skill", action="store_true",
+                   help="sim ignores VisualKick RPCs: emulate a dead onboard skill "
+                        "to exercise the brain's S10 push-kick fallback")
     p.add_argument("--no-first-kickoff", action="store_true",
                    help="opponents kick off first")
     p.add_argument("--out", default=None, help="CSV output path")
