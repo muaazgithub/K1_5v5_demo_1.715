@@ -22,6 +22,34 @@ ranking metric — regardless of team).
                  +---------------------------------------------------------------------------+
 ```
 
+## WSL quick start (Windows laptop, no robot needed)
+
+Both the sim and the brain run *inside* WSL2 (same host → automatic discovery).
+
+1. **One-time**: install WSL2 + Ubuntu 22.04 (`wsl --install -d Ubuntu-22.04` in
+   admin PowerShell), then ROS 2 Humble per
+   [docs.ros.org](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
+   plus `python3-colcon-common-extensions libopencv-dev libeigen3-dev
+   libyaml-cpp-dev ros-humble-behaviortree-cpp`.
+2. **Clone the repo into the WSL home filesystem** (NOT /mnt/c — builds are ~10x
+   slower there): `git clone https://github.com/muaazgithub/K1_5v5_demo_1.715.git`.
+3. **Messages-only build** (no SDK needed — enough for the sim):
+   `colcon build --packages-select vision_interface booster_interface booster_msgs game_controller_interface`
+   — note the folder `booster_ros2_interface` builds the package named
+   `booster_interface`. For the real brain you additionally need the two
+   prebuilt packages from the robot image (`rerun_sdk` + the Booster SDK),
+   then `colcon build --packages-select brain`.
+4. **Source + network env** in every terminal (or `~/.bashrc`):
+   `source install/setup.bash`, `export ROS_LOCALHOST_ONLY=1`,
+   `export ROS_DOMAIN_ID=42` (identical everywhere).
+5. **Run**: sim first (`python3 simulator/k1_sim_node.py`), then the brain
+   (`ros2 launch brain launch.py sim:=true tree:=game.xml role:=striker
+   disable_com:=true disable_log:=true`). Without the brain package the sim
+   runs with `--no-brain` and skips `/kick_ball` mirroring (visual kicks aim
+   along the robot heading).
+6. Results CSV lands in `simulator/`; copy to Windows via
+   `\\wsl$\<distro>\home\<user>\...`.
+
 ## Prerequisites
 
 1. **ROS 2** (Humble or newer) — on WSL2/Ubuntu or any Linux machine.

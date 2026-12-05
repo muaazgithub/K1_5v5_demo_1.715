@@ -49,14 +49,24 @@ try:
     from builtin_interfaces.msg import Time as RosTime
     from geometry_msgs.msg import Pose as RosPose
     from rosgraph_msgs.msg import Clock as RosClock
-    from booster_ros2_interface.msg import Odometer, LowState, MotorState, RawBytesMsg
+    from booster_interface.msg import Odometer, LowState, MotorState, RawBytesMsg
     from booster_msgs.msg import RpcReqMsg, RpcRespMsg
     from vision_interface.msg import Detections, DetectedObject, LineSegments
-    from brain.msg import Kick
     from game_controller_interface.msg import GameControlData, TeamInfo, RobotInfo
 except Exception as _e:  # allows logic_check.py to import the pure-logic part
     ROS_OK = False
     _ROS_IMPORT_ERROR = _e
+
+# The brain package (and its Kick msg) needs the Booster SDK + rerun_sdk to
+# build. The sim still runs without it — it just can't mirror /kick_ball and
+# aims visual kicks along the robot heading instead.
+BRAIN_MSG_OK = False
+if ROS_OK:
+    try:
+        from brain.msg import Kick
+        BRAIN_MSG_OK = True
+    except Exception:
+        Kick = None
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +294,11 @@ class K1SimNode:
         self.pub_resp = n.create_publisher(RpcRespMsg, "LocoApiTopicResp", reliable10)
 
         n.create_subscription(RpcReqMsg, "LocoApiTopicReq", self._on_rpc, 10)
-        n.create_subscription(Kick, "/kick_ball", self._on_kick_msg, 10)
+        if BRAIN_MSG_OK:
+            n.create_subscription(Kick, "/kick_ball", self._on_kick_msg, 10)
+        else:
+            print("[SIM] brain.msg not built — /kick_ball mirroring disabled; "
+                  "visual kicks aim along the robot heading")
 
     # ------------------------------------------------------- callbacks ----
     def _on_rpc(self, msg):
