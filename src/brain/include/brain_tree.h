@@ -817,6 +817,26 @@ private:
     Brain *brain;
 };
 
+// S9: stand on the "rival robot -> ball" line when the rival is about to kick
+// and we cannot reach the striking position in time — cut off their path so
+// the next touch is ours.
+class InterceptBallPath : public SyncActionNode
+{
+public:
+    InterceptBallPath(const string &name, const NodeConfig &config, Brain *_brain)
+        : SyncActionNode(name, config), brain(_brain) {}
+    static PortsList providedPorts() {
+        return {
+            InputPort<double>("vx_limit", 0.8, ""),
+            InputPort<double>("vy_limit", 0.6, ""),
+            InputPort<double>("vtheta_limit", 1.5, ""),
+        };
+    }
+    NodeStatus tick() override;
+private:
+    Brain *brain;
+};
+
 class CrabWalk : public SyncActionNode
 {
 public:

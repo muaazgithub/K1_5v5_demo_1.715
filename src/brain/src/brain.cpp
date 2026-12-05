@@ -142,6 +142,12 @@ Brain::Brain() : rclcpp::Node("brain_node")
     declare_parameter<double>("strategy.goalie_simple_vx_max", 1.2);
     declare_parameter<double>("strategy.goalie_simple_vtheta_kp", 1.4);
     declare_parameter<double>("strategy.goalie_simple_vtheta_limit", 1.5);
+    declare_parameter<bool>("strategy.solo_striker", false);
+    declare_parameter<bool>("strategy.keeper_aim_enable", true);
+    declare_parameter<double>("strategy.keeper_aim_margin", 0.35);
+    declare_parameter<double>("strategy.auto_visual_kick_attack_zone", 4.5);
+    declare_parameter<double>("strategy.intercept_trigger_dist", 0.8);
+    declare_parameter<double>("strategy.intercept_ball_dist", 0.30);
     declare_parameter<bool>("strategy.enable_auto_visual_kick", false);
     declare_parameter<double>("strategy.auto_visual_kick_enable_dist_min", 0.2);
     declare_parameter<double>("strategy.auto_visual_kick_enable_dist_max", 4.0);

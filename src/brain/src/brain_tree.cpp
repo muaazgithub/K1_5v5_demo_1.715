@@ -171,6 +171,7 @@ void BrainTree::init()
     REGISTER_BUILDER(RobotFindBall)
     REGISTER_BUILDER(Chase)
     REGISTER_BUILDER(SimpleChase)
+    REGISTER_BUILDER(InterceptBallPath)
     REGISTER_BUILDER(Adjust)
     REGISTER_BUILDER(Kick)
     REGISTER_BUILDER(StandStill)
@@ -646,6 +647,53 @@ NodeStatus SimpleChase::tick()
     }
 
     brain->client->setVelocity(vx, vy, vtheta, false, false, false);
+    return NodeStatus::SUCCESS;
+}
+
+
+// S9 implementation: recompute the intercept spot every tick.
+NodeStatus InterceptBallPath::tick()
+{
+    if (!brain->tree->getEntry<bool>("ball_location_known")) {
+        brain->client->setVelocity(0, 0, 0);
+        return NodeStatus::SUCCESS;
+    }
+
+    double triggerDist, ballDist, vxLimit, vyLimit, vthetaLimit;
+    brain->get_parameter("strategy.intercept_trigger_dist", triggerDist);
+    brain->get_parameter("strategy.intercept_ball_dist", ballDist);
+    getInput("vx_limit", vxLimit);
+    getInput("vy_limit", vyLimit);
+    getInput("vtheta_limit", vthetaLimit);
+
+    const auto ballPos = brain->data->ball.posToField;
+
+    // nearest rival (any detected robot; teammate included in solo mode)
+    Point rivalPos;
+    double rivalDist = 1e6;
+    bool found = false;
+    for (const auto &r : brain->data->getRobots()) {
+        if (r.label == "Ball") continue;
+        if (brain->msecsSince(r.timePoint) > 1000.0) continue;
+        const double d = norm(r.posToField.x - ballPos.x, r.posToField.y - ballPos.y);
+        if (d < rivalDist) { rivalDist = d; rivalPos = r.posToField; found = true; }
+    }
+    if (!found || rivalDist > triggerDist) {
+        // rival moved away: stand still, next StrikerDecide tick re-decides
+        brain->client->setVelocity(0, 0, 0);
+        return NodeStatus::SUCCESS;
+    }
+
+    const double dirBallToRival = atan2(rivalPos.y - ballPos.y, rivalPos.x - ballPos.x);
+    Pose2D targetPose;
+    targetPose.x = ballPos.x + ballDist * cos(dirBallToRival);
+    targetPose.y = ballPos.y + ballDist * sin(dirBallToRival);
+    targetPose.theta = atan2(ballPos.y - targetPose.y, ballPos.x - targetPose.x); // face the ball
+
+    brain->client->moveToPoseOnField(
+        targetPose.x, targetPose.y, targetPose.theta,
+        1.0, 0.4, vxLimit, vyLimit, vthetaLimit,
+        0.1, 0.1, 0.15, false);
     return NodeStatus::SUCCESS;
 }
 
@@ -1425,68 +1473,45 @@ NodeStatus Adjust::tick()
 
 NodeStatus CalcKickDir::tick()
 {
-    double crossThreshold;
-    getInput("cross_threshold", crossThreshold);
-
-    string lastKickType = brain->data->kickType;
-    if (lastKickType == "cross") crossThreshold += 0.1; //防止震荡
-
     if (!brain->tree->getEntry<bool>("ball_location_known") &&
         !brain->tree->getEntry<bool>("tm_ball_pos_reliable")) {
         return NodeStatus::SUCCESS;
     }
 
-    auto gpAngles = brain->getGoalPostAngles(0.0);
-    auto thetal = gpAngles[0]; auto thetar = gpAngles[1];
     auto bPos = brain->data->ball.posToField;
     auto fd = brain->config->fieldDimensions;
     const double goalLineX = fd.length / 2.0;
-    const double shootDir = kick_geometry::directionToOpponentGoal(
-        bPos.x, bPos.y, goalLineX);
 
-    string nextKickType = "shoot";
-    double nextKickDir = shootDir;
+    // S4/S5: greedy solo striker — every kick is a shot, aimed at the wider gap
+    // between the detected opponent keeper and the near post.
+    bool keeperAimEnable = true;
+    double keeperAimMargin = 0.35;
+    brain->get_parameter("strategy.keeper_aim_enable", keeperAimEnable);
+    brain->get_parameter("strategy.keeper_aim_margin", keeperAimMargin);
+
+    double aimY = 0.0; // default: goal center
+    if (keeperAimEnable) {
+        Point keeperPos;
+        double bestDist = 1e9;
+        bool found = false;
+        for (const auto &r : brain->data->getRobots()) {
+            if (r.label != "Opponent") continue;
+            if (brain->msecsSince(r.timePoint) > 1000.0) continue;
+            const double d = norm(goalLineX - r.posToField.x, r.posToField.y);
+            if (d < bestDist) { bestDist = d; keeperPos = r.posToField; found = true; }
+        }
+        if (found && bestDist < 3.0) {
+            const double halfMouth = fd.goalWidth / 2.0;
+            const double target = std::max(0.0, halfMouth - keeperAimMargin);
+            aimY = keeperPos.y >= 0.0 ? -target : target;
+        }
+    }
+
+    brain->data->kickType = "shoot";
+    brain->data->kickDir = kick_geometry::normalizeAngle(
+        atan2(aimY - bPos.y, goalLineX - bPos.x));
+
     auto color = 0x00FF00FF;
-
-    if (
-        brain->data->realGameSubState == "CORNER_KICK"
-        && brain->data->isFreekickKickingOff
-    ) {
-        // 我方角球：往中圈方向开, 而不是直接冲向球门。
-        nextKickType = "cross";
-        color = 0xFF00FFFF;
-        nextKickDir = kick_geometry::directionToTarget(
-            bPos.x, bPos.y, 0.0, 0.0, shootDir);
-    }
-    else if (kick_geometry::minorArcWidth(thetal, thetar) < crossThreshold &&
-             bPos.x > fd.circleRadius) {
-        nextKickType = "cross";
-        color = 0xFF00FFFF;
-        nextKickDir = kick_geometry::directionToTarget(
-            bPos.x, bPos.y, goalLineX - fd.penaltyDist / 2.0, 0.0, shootDir);
-    }
-    else if (
-        brain->data->isFreekickKickingOff 
-        && brain->isPrimaryStriker() 
-        && !brain->data->isDirectShoot
-        && (bPos.x < fd.length/2.0 - fd.goalAreaWidth && bPos.x > -fd.length/2.0 + fd.penaltyAreaWidth)
-    ) {
-        // 在开球时, 决策要不要传中
-        nextKickType = "cross";
-        color = 0xFF00FFFF;
-        // 中路任意球向球门推进，边线附近向场内横传。
-        nextKickDir = kick_geometry::directionForIndirectSetPlay(
-            bPos.x, bPos.y, goalLineX, fd.width);
-    }
-    else if (brain->isDefensing()) {
-        nextKickType = "block";
-        color = 0xFFFF00FF;
-        nextKickDir = kick_geometry::directionToTarget(
-            -fd.length / 2.0, 0.0, bPos.x, bPos.y, shootDir);
-    }
-
-    brain->data->kickType = nextKickType;
-    brain->data->kickDir = kick_geometry::normalizeAngle(nextKickDir);
 
     brain->log->setTimeNow();
     brain->log->log(
@@ -1518,6 +1543,12 @@ NodeStatus StrikerDecide::tick() {
     brain->get_parameter("strategy.kick_range", KICK_RANGE);
     double KICK_THETA_RANGE = 1.5;
     brain->get_parameter("strategy.kick_theta_range", KICK_THETA_RANGE);
+    bool soloStriker = false;
+    brain->get_parameter("strategy.solo_striker", soloStriker);
+    double autoVisualKickAttackZone = 4.5;
+    brain->get_parameter("strategy.auto_visual_kick_attack_zone", autoVisualKickAttackZone);
+    double interceptTriggerDist = 0.8;
+    brain->get_parameter("strategy.intercept_trigger_dist", interceptTriggerDist);
 
     const double bypassThreshold = 0.5;
     double chaseRangeThreshold;
@@ -1548,7 +1579,7 @@ NodeStatus StrikerDecide::tick() {
     const bool assignedOpponentHalf = kickoffRank >= 0 && kickoffRank < 2;
     const bool kickoffAttack = kickoffPhase &&
         (assignedOpponentHalf == ballInOpponentHalf);
-    const bool kickoffHold = kickoffPhase && !kickoffAttack;
+    const bool kickoffHold = kickoffPhase && !kickoffAttack && !soloStriker;
 
     // No strategy calculation below may consume a placeholder ball. During a
     // kickoff we can still choose the latched stand group without a live ball.
@@ -1641,6 +1672,29 @@ NodeStatus StrikerDecide::tick() {
     double kickValue = brain->kickValue(dir_rb_f);
     double threatLevel = brain->threatLevel();
     log(format("kickValue: %.1f, threatLevel: %.1f", kickValue, threatLevel));
+
+    // S9: nearest rival to the ball (any detected robot — in solo mode the
+    // teammate counts as a rival too).
+    double nearestRivalDistToBall = 1e6;
+    Point nearestRivalPos;
+    for (const auto &r : brain->data->getRobots()) {
+        if (r.label == "Ball") continue;
+        if (brain->msecsSince(r.timePoint) > 1000.0) continue;
+        const double d = norm(r.posToField.x - ball.posToField.x,
+                              r.posToField.y - ball.posToField.y);
+        if (d < nearestRivalDistToBall) {
+            nearestRivalDistToBall = d; nearestRivalPos = r.posToField;
+        }
+    }
+    const bool interceptTriggered =
+        nearestRivalDistToBall < interceptTriggerDist &&
+        ballRange >= nearestRivalDistToBall;   // rival owns the timing -> we cut the path
+
+    // S2: during our own kickoff window the ball is straight ahead by
+    // construction — accept a wider bearing so the first strike never waits
+    // for an adjust loop.
+    const double kickThetaGate = brain->data->isKickingOff
+        ? std::max(KICK_THETA_RANGE, 0.6) : KICK_THETA_RANGE;
      
 
     string newDecision;
@@ -1658,6 +1712,13 @@ NodeStatus StrikerDecide::tick() {
         brain->data->tmImInVisualKick = true;
         color = 0xFF00FFFF;
         log(format("near-ball visual kick: range=%.2f", ballRange));
+    }
+    else if (soloStriker && interceptTriggered)
+    {
+        newDecision = "intercept_ball";
+        color = 0x00AA00FF;
+        log(format("intercept: rivalDistToBall=%.2f ballRange=%.2f",
+                   nearestRivalDistToBall, ballRange));
     }
     else if (kickoffHold)
     {
@@ -1680,15 +1741,15 @@ NodeStatus StrikerDecide::tick() {
         ballRange > autoVisualKickEnableDistMin &&
         fabs(ballYaw) < autoVisualKickEnableAngle * 1.3 &&
         visualKickDirectionReady &&
-        ball.posToField.x > brain->config->fieldDimensions.length / 2 - 14.3 &&
-        fabs(ball.posToField.y) < 5.0 &&
-        brain->data->robotPoseToField.x > brain->config->fieldDimensions.length / 2 - 14.3 &&
-        fabs(brain->data->robotPoseToField.y) < 5.0
+        ball.posToField.x > brain->config->fieldDimensions.length / 2 - autoVisualKickAttackZone &&
+        fabs(ball.posToField.y) < brain->config->fieldDimensions.width / 2 &&
+        brain->data->robotPoseToField.x > brain->config->fieldDimensions.length / 2 - autoVisualKickAttackZone &&
+        fabs(brain->data->robotPoseToField.y) < brain->config->fieldDimensions.width / 2
     ) {
         newDecision = "auto_visual_kick";
         brain->data->tmImInVisualKick = true;
         color = 0xFF00FFFF;
-    } else if (!brain->data->tmImLead && !kickoffAttack) {
+    } else if (!brain->data->tmImLead && !kickoffAttack && !soloStriker) {
         newDecision = "assist";
         color = 0x00FFFFFF;
     }
@@ -1704,7 +1765,7 @@ NodeStatus StrikerDecide::tick() {
         )
         && !avoidKick
         && brain->data->ballDetected
-        && fabs(brain->data->ball.yawToRobot) < KICK_THETA_RANGE
+        && fabs(brain->data->ball.yawToRobot) < kickThetaGate
         && ball.range < KICK_RANGE
     )
     {
@@ -4236,7 +4297,9 @@ NodeStatus GoToReadyPosition::tick()
             strikerRank = std::clamp(strikerRank, 0, 3);
         }
         if (strikerRank == 0) {
-            tx = isKickoff ? - fd.circleRadius : - fd.circleRadius * 2;
+            // S3: hold the circle-edge spot in BOTH kickoff cases (0.75 m from
+            // the ball on kid_size) so the first live touch is always contested.
+            tx = - fd.circleRadius;
             ty = 0.0;
         } else if (strikerRank == 1) {
             tx = isKickoff ? - fd.circleRadius : - fd.circleRadius * 2;

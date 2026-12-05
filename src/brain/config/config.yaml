@@ -3,11 +3,11 @@ brain_node:
     game:
       team_id: 70 # consistant with GameControl
       player_id: 1 # 1 | 2 | 3 | 4 | 5
-      field_type: "robo_league" # adult_size | kid_size | robo_league
-      player_role: "goal_keeper" # striker | goal_keeper
+      field_type: "kid_size" # adult_size | kid_size | robo_league
+      player_role: "striker" # striker | goal_keeper
       player_start_pos: "right" # right | left
       treat_person_as_robot: false # 是否将人类视为机器人, 用于调试. !!!! 正式比赛时, 必须设置为 false !!!!
-      number_of_players: 5
+      number_of_players: 2
     
     ball_predictor: 
       step_interval: 100. 
@@ -34,10 +34,10 @@ brain_node:
       limit_near_ball_speed: false 
       near_ball_speed_limit: 0.6 
       near_ball_range: 2.0 
-      soft_kickoff: true          # 所有开球(比赛开球/任意球/角球/门球)均用软速度，降低出界/失误风险
+      soft_kickoff: false         # S2: 全力开球第一击, 不再使用软速度
       soft_kickoff_speed: 0.3
       kick_range: 1.0 
-      kick_theta_range: 0.2 
+      kick_theta_range: 0.5 
       abort_kick_when_ball_moved: true 
       abort_kick_ball_move_threshold: 0.3 
       abort_shoot_when_ball_moved: true  
@@ -70,12 +70,20 @@ brain_node:
 
       power_shoot:
         enable: true 
-        use_for_kickoff: false 
+        use_for_kickoff: true 
         xmin: 0.2 
         xmax: 1.0 
         ymin: -0.3 
         ymax: 0.3 
       enable_auto_visual_kick: true
+      # --- Solo-striker strategy keys (STRATEGY.MD v1.1) - consumed by the Phase 1 brain edits ---
+      solo_striker: true                  # S11: no teammate logic, self-lead, no hold/assist
+      keeper_aim_enable: true             # S5: aim at the wider keeper gap
+      keeper_aim_margin: 0.35             # S5: distance kept inside the post (m)
+      auto_visual_kick_attack_zone: 4.5   # attack-zone gate becomes field-relative (m from goal line)
+      intercept_trigger_dist: 0.8         # S9: rival within this of the ball triggers intercept
+      intercept_ball_dist: 0.30           # S9: intercept spot distance from the ball (m)
+
       auto_visual_kick_enable_dist_min: 0.05 # 避免将本体的部分识别为球
       auto_visual_kick_enable_dist_max: 5.0
       auto_visual_kick_enable_angle: 1.5
